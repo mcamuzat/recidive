@@ -57,10 +57,23 @@ fn new_game(seed: u64) -> Game {
     game
 }
 
-fn main() {
-    let seed = std::time::SystemTime::now()
+/// Graine de la partie, tirée de l'horloge.
+#[cfg(not(target_arch = "wasm32"))]
+fn seed() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(1, |d| d.as_nanos() as u64);
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
+/// `SystemTime::now` n'existe pas dans le navigateur : on prend
+/// `Date.now()`, en millisecondes.
+#[cfg(target_arch = "wasm32")]
+fn seed() -> u64 {
+    js_sys::Date::now() as u64
+}
+
+fn main() {
+    let seed = seed();
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -70,6 +83,9 @@ fn main() {
                     (VIEW_HALF.y * 2.0) as u32,
                 ),
                 resizable: false,
+                // Web : le jeu dessine dans le <canvas> de `web/index.html`.
+                #[cfg(target_arch = "wasm32")]
+                canvas: Some("#recidive".into()),
                 ..default()
             }),
             // Le curseur système est remplacé par un réticule dessiné.
@@ -127,6 +143,13 @@ fn setup(mut commands: Commands, mut gizmo_store: ResMut<GizmoConfigStore>) {
     ));
 }
 
+/// On ne quitte pas un jeu dans le navigateur : seule la pause reste.
+const PAUSE_QUIT: &str = if cfg!(target_arch = "wasm32") {
+    "P : pause"
+} else {
+    "P : pause    Échap : quitter"
+};
+
 /// Déplacement : flèches, ou ZQSD en AZERTY (WASD en QWERTY : ce sont les
 /// mêmes touches physiques). Tir : clic gauche. Lent : clic droit ou Maj.
 /// Arme : Espace, E ou molette.
@@ -144,7 +167,8 @@ fn latch_input(
     mut latch: ResMut<Latch>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
+    // Pas dans le navigateur : arrêter le jeu y laisserait une page figée.
+    if cfg!(not(target_arch = "wasm32")) && keys.just_pressed(KeyCode::Escape) {
         exit.write(AppExit::Success);
     }
     latch.switch_weapon |= keys.any_just_pressed(SWITCH_KEYS) || scroll.delta.y != 0.0;
@@ -262,16 +286,17 @@ fn update_hud(
     }
     if let Ok(mut text) = center.single_mut() {
         text.0 = match &game.mode {
-            Mode::Title => "RÉCIDIVE\n\n\
+            Mode::Title => format!(
+                "RÉCIDIVE\n\n\
                 Au fond du donjon, l'Araignée revient toujours,\n\
                 plus forte là où vous l'avez blessée.\n\
                 Tenez tant que brûle la bougie.\n\n\
                 ZQSD / flèches : se déplacer    Souris : viser\n\
                 Clic gauche : tirer    Clic droit / Maj : pas lent\n\
                 Espace / molette : arc ou arbalète\n\
-                P : pause    Échap : quitter\n\n\
+                {PAUSE_QUIT}\n\n\
                 Cliquez pour prendre les armes"
-                .to_string(),
+            ),
             Mode::Interlude {
                 mutations,
                 kill_time,

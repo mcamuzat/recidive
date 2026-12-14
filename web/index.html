@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Récidive</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  /* Taille fixe, celle de la fenêtre native (VIEW_HALF × 2) : la visée à
+     la souris en dépend. */
+  #recidive { display: block; width: 960px; height: 720px; outline: none; }
+  #fps { position: fixed; left: 8px; bottom: 6px; color: #8f8; font: 13px monospace; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="recidive" tabindex="0"></canvas>
+<div id="fps"></div>
+<script type="module">
+  // Images par seconde du navigateur, pour juger de la vitesse.
+  const fps = document.getElementById('fps');
+  let frames = 0, last = performance.now();
+  (function tick(now) {
+    frames++;
+    if (now - last >= 1000) { fps.textContent = `${frames} img/s`; frames = 0; last = now; }
+    requestAnimationFrame(tick);
+  })(last);
+  const canvas = document.getElementById('recidive');
+  canvas.focus();
+  // Le clic droit sert au pas lent : pas de menu du navigateur.
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  import init from './pkg/recidive.js';
+  // Bevy rend la main au navigateur en levant une exception : ce n'est
+  // pas une erreur.
+  init().catch((e) => {
+    if (!String(e).includes('Using exceptions for control flow')) throw e;
+  });
+</script>
+</body>
+</html>
