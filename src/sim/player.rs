@@ -7,7 +7,8 @@ use super::{Bullet, HALF_H, HALF_W, Source};
 /// Les deux armes, échangées en cours de partie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weapon {
-    /// Volée de cinq flèches : couvre large, faible par trait.
+    /// Volée de cinq flèches : couvre large, et la plus forte des deux armes
+    /// quand toute la volée touche (de près, ou au pas lent).
     Bow,
     /// Deux carreaux serrés, rapides et lourds : concentre les dégâts.
     Crossbow,
@@ -91,7 +92,7 @@ impl Player {
                         pos: self.pos + self.facing * 10.0,
                         vel: spread.rotate(self.facing) * 620.0,
                         radius: 4.0,
-                        damage: 1.0,
+                        damage: 1.7,
                         source,
                     });
                 }
@@ -172,5 +173,19 @@ mod tests {
         p.cooldown = 0.0;
         p.fire(false, &mut out);
         assert_eq!(out.len(), 7);
+    }
+
+    #[test]
+    fn a_full_volley_beats_the_crossbow_but_a_partial_one_does_not() {
+        let per_second = |weapon, hits: usize| {
+            let mut p = Player::new();
+            p.weapon = weapon;
+            let mut shots = Vec::new();
+            p.fire(false, &mut shots);
+            shots.iter().take(hits).map(|b| b.damage).sum::<f32>() / p.cooldown
+        };
+        let crossbow = per_second(Weapon::Crossbow, 2);
+        assert!(per_second(Weapon::Bow, 5) > crossbow);
+        assert!(per_second(Weapon::Bow, 3) < crossbow);
     }
 }

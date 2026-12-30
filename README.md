@@ -51,8 +51,9 @@ cargo run --release -- --dev      # ou RECIDIVE_DEV=1 cargo run --release
 La touche **T** ajoute 15 s à la bougie, au-delà de sa taille normale si
 besoin. Les parties en mode développeur ne comptent pas pour le record.
 
-Deux armes : l'**arc** (volée de cinq flèches, couvre large) et
-l'**arbalète** (deux carreaux serrés et lourds).
+Deux armes : l'**arc** (volée de cinq flèches, couvre large ; la plus forte
+de près ou au pas lent, quand toute la volée touche) et l'**arbalète** (deux
+carreaux serrés et rapides ; la meilleure de loin, en pleine course).
 
 ## Potions et bombes
 
