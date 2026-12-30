@@ -60,8 +60,6 @@
     e.preventDefault();
     if (!e.repeat) toggleFullscreen();
   }, { capture: true });
-  // Le clic du milieu lance une bombe : pas de défilement automatique.
-  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
 
   // Le son ne peut démarrer qu'au premier geste du joueur (règle des
   // navigateurs) : d'ici là, on garde le dernier morceau et le dernier volume.

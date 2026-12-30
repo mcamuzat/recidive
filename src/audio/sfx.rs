@@ -20,8 +20,9 @@ pub fn cooldown(sound: Sound) -> f32 {
         | Sound::Hurt
         | Sound::SpiderDown
         | Sound::Potion
-        | Sound::BombFound
         | Sound::Blast
+        | Sound::Volley
+        | Sound::Frost
         | Sound::Toll
         | Sound::CandleOut => 0.0,
     }
@@ -183,10 +184,32 @@ pub fn tones(sound: Sound, rng: &mut Rng, out: &mut Vec<Tone>) {
             }
             out.push(Tone::new(Wave::Sine, 1_568.0, 0.25, 0.1).delay(0.24));
         }
-        // Un poids de fonte dans la besace.
-        Sound::BombFound => {
-            out.push(thud(300.0, 0.06, 0.3));
-            out.push(Tone::new(Wave::Triangle, 520.0, 0.08, 0.14).delay(0.07));
+        // Des dizaines de cordes qui claquent, puis la pluie qui siffle.
+        Sound::Volley => {
+            for i in 0..12 {
+                let delay = i as f32 * 0.09;
+                let side = rng.range(-0.6, 0.6);
+                out.push(
+                    Tone::new(Wave::Triangle, rng.range(260.0, 400.0), 0.03, 0.12)
+                        .glide(170.0, 0.05)
+                        .length(0.12)
+                        .delay(delay)
+                        .pan(side),
+                );
+                out.push(breath(6_000.0, 1_500.0, 0.16, 0.08).delay(delay).pan(side));
+            }
+        }
+        // La glace qui prend : des tintements qui descendent, un craquement.
+        Sound::Frost => {
+            for (i, freq) in [2_637.0, 2_093.0, 1_760.0, 1_318.5].into_iter().enumerate() {
+                out.push(
+                    Tone::new(Wave::Sine, freq, 0.3, 0.11)
+                        .delay(i as f32 * 0.07)
+                        .pan(i as f32 * 0.3 - 0.45),
+                );
+            }
+            out.push(breath(9_000.0, 2_500.0, 0.6, 0.16).attack(0.05));
+            out.push(thud(210.0, 0.12, 0.35).delay(0.3));
         }
         // La déflagration, puis le grondement sous la voûte.
         Sound::Blast => {

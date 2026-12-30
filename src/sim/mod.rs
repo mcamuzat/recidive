@@ -11,7 +11,7 @@ use glam::Vec2;
 
 use boss::{Boss, Hit};
 use genome::{FightLog, Genome, Mutation, PartKind, evolve};
-use pickup::{PickupKind, Pickups};
+use pickup::{Bomb, PickupKind, Pickups};
 use player::{HITBOX, INVULNERABLE, Player, Weapon};
 use rng::Rng;
 
@@ -34,16 +34,23 @@ const DEV_MAX_CLOCK: f32 = 999.0;
 pub const KILL_BONUS: f32 = 20.0;
 /// Temps rendu par une potion : de quoi effacer une blessure.
 pub const POTION_BONUS: f32 = 10.0;
-pub const START_BOMBS: u32 = 2;
-pub const MAX_BOMBS: u32 = 5;
-/// Portée d'une bombe, autour de l'archer.
+/// Portée de l'explosion, autour de l'archer.
 pub const BLAST_RADIUS: f32 = 330.0;
 /// Durée d'affichage de l'explosion.
 pub const BLAST_TIME: f32 = 0.45;
 /// Dégâts à chaque membre pris dans l'explosion ; le corps n'en subit pas.
 const BLAST_DAMAGE: f32 = 25.0;
-/// Temps pendant lequel l'Araignée reste sonnée, et l'archer protégé.
-const BLAST_STUN: f32 = 1.5;
+/// Temps pendant lequel l'explosion protège l'archer.
+const BLAST_SHIELD: f32 = 1.5;
+/// Durée de la pluie de flèches, et cadence de ses salves.
+const VOLLEY_TIME: f32 = 1.2;
+const VOLLEY_GAP: f32 = 0.05;
+const VOLLEY_ARROWS: usize = 4;
+const VOLLEY_DAMAGE: f32 = 1.5;
+/// Distance à l'Araignée d'où partent ces flèches.
+const VOLLEY_DISTANCE: f32 = 240.0;
+/// Temps pendant lequel le givre paralyse l'Araignée.
+pub const FROST_TIME: f32 = 4.0;
 /// Une cloche sonne chaque seconde en dessous de ce temps.
 const TOLL_FROM: f32 = 10.0;
 const INTERLUDE: f32 = 3.5;
@@ -64,7 +71,6 @@ pub struct Input {
     pub focus: bool,
     /// Fronts montants : vrais pendant un seul pas.
     pub switch_weapon: bool,
-    pub bomb: bool,
     pub start: bool,
     pub pause: bool,
     /// Mode développeur seulement : ajoute du temps à la bougie.
@@ -74,7 +80,15 @@ pub struct Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Player(Weapon),
+    /// Les flèches d'une bombe : elles ne comptent pour aucune des deux armes.
+    Volley,
     Boss(PartKind),
+}
+
+impl Source {
+    fn hostile(self) -> bool {
+        matches!(self, Source::Boss(_))
+    }
 }
 
 /// Ce qui s'entend. La simulation ne joue rien : elle liste les sons du pas
@@ -105,10 +119,11 @@ pub enum Sound {
     /// L'archer est blessé.
     Hurt,
     SpiderDown,
-    /// L'archer boit une potion, ramasse une bombe, la fait sauter.
+    /// L'archer boit une potion, ou déclenche une des trois bombes.
     Potion,
-    BombFound,
     Blast,
+    Volley,
+    Frost,
     /// Une cloche par seconde quand la bougie s'achève.
     Toll,
     CandleOut,
@@ -134,8 +149,9 @@ impl Sound {
         Sound::Hurt,
         Sound::SpiderDown,
         Sound::Potion,
-        Sound::BombFound,
         Sound::Blast,
+        Sound::Volley,
+        Sound::Frost,
         Sound::Toll,
         Sound::CandleOut,
     ];
@@ -161,10 +177,11 @@ pub struct Bullet {
     pub source: Source,
 }
 
-/// Couleur d'une étincelle : celle du joueur ou celle d'un module.
+/// Couleur d'une étincelle : celle du joueur, du givre, ou celle d'un module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tint {
     Player,
+    Frost,
     Part(PartKind),
 }
 
@@ -177,7 +194,7 @@ pub struct Spark {
     pub tint: Tint,
 }
 
-/// Une bombe qui vient de sauter, pour l'affichage.
+/// Une explosion en cours, pour l'affichage.
 #[derive(Debug, Clone)]
 pub struct Blast {
     pub pos: Vec2,
@@ -208,8 +225,10 @@ pub struct Game {
     pub bullets: Vec<Bullet>,
     pub sparks: Vec<Spark>,
     pub pickups: Pickups,
-    pub bombs: u32,
     pub blast: Option<Blast>,
+    /// Temps restant de la pluie de flèches, et avant sa prochaine salve.
+    volley_left: f32,
+    volley_gap: f32,
     /// Les sons du dernier pas.
     pub sounds: Vec<Sound>,
     pub clock: f32,
@@ -235,8 +254,9 @@ impl Game {
             bullets: Vec::new(),
             sparks: Vec::new(),
             pickups: Pickups::default(),
-            bombs: START_BOMBS,
             blast: None,
+            volley_left: 0.0,
+            volley_gap: 0.0,
             sounds: Vec::new(),
             clock: START_CLOCK,
             score: 0,
@@ -258,8 +278,8 @@ impl Game {
         self.player = Player::new();
         self.bullets.clear();
         self.pickups = Pickups::default();
-        self.bombs = START_BOMBS;
         self.blast = None;
+        self.volley_left = 0.0;
         self.paused = false;
         self.spawn_boss();
         self.mode = Mode::Fight;
@@ -336,14 +356,13 @@ impl Game {
             }
             return;
         }
-        if input.bomb {
-            self.throw_bomb();
-        }
+        self.rain_arrows(dt);
         self.fight_step(dt);
     }
 
     fn collect_pickups(&mut self, dt: f32) {
-        for kind in self.pickups.collect(dt, self.player.pos) {
+        let armed = self.boss.as_ref().is_some_and(|b| b.descent <= 0.0);
+        for kind in self.pickups.collect(dt, self.player.pos, armed) {
             match kind {
                 PickupKind::Potion => {
                     // Une bougie déjà rallongée (mode développeur) le reste.
@@ -351,10 +370,13 @@ impl Game {
                     self.clock = self.clock.max(refilled);
                     self.sounds.push(Sound::Potion);
                 }
-                PickupKind::Bomb => {
-                    self.bombs = (self.bombs + 1).min(MAX_BOMBS);
-                    self.sounds.push(Sound::BombFound);
+                PickupKind::Bomb(Bomb::Blast) => self.explode(),
+                PickupKind::Bomb(Bomb::Volley) => {
+                    self.volley_left = VOLLEY_TIME;
+                    self.volley_gap = 0.0;
+                    self.sounds.push(Sound::Volley);
                 }
+                PickupKind::Bomb(Bomb::Frost) => self.freeze(),
             }
             burst(
                 &mut self.sparks,
@@ -369,18 +391,13 @@ impl Game {
     }
 
     /// Dégage le chemin : efface les tirs alentour, abîme les membres à
-    /// portée et sonne l'Araignée. Sans effet, donc non gaspillée, tant
-    /// qu'elle descend du plafond.
-    fn throw_bomb(&mut self) {
-        let Some(boss) = self.boss.as_mut().filter(|b| b.descent <= 0.0) else {
+    /// portée et protège l'archer.
+    fn explode(&mut self) {
+        let Some(boss) = self.boss.as_mut() else {
             return;
         };
-        if self.bombs == 0 {
-            return;
-        }
-        self.bombs -= 1;
         let at = self.player.pos;
-        self.player.invulnerable = self.player.invulnerable.max(BLAST_STUN);
+        self.player.invulnerable = self.player.invulnerable.max(BLAST_SHIELD);
         self.blast = Some(Blast {
             pos: at,
             left: BLAST_TIME,
@@ -397,24 +414,66 @@ impl Game {
             Tint::Player,
         );
         self.bullets
-            .retain(|b| matches!(b.source, Source::Player(_)) || b.pos.distance(at) > BLAST_RADIUS);
-
-        let caught = |boss: &Boss, i: usize| {
-            boss.world_pos(i).distance(at) < BLAST_RADIUS + boss.parts[i].radius
-        };
-        if (0..boss.parts.len()).any(|i| boss.parts[i].alive && caught(boss, i)) {
-            boss.stunned = BLAST_STUN;
-        }
+            .retain(|b| !b.source.hostile() || b.pos.distance(at) > BLAST_RADIUS);
         // Le corps, en tête de liste, est épargné : l'achever reste
-        // l'affaire de l'arc et de l'arbalète.
+        // l'affaire des flèches.
         for i in 1..boss.parts.len() {
             if boss.parts[i].alive
-                && caught(boss, i)
+                && boss.world_pos(i).distance(at) < BLAST_RADIUS + boss.parts[i].radius
                 && let Hit::Destroyed(list) = boss.damage(i, BLAST_DAMAGE)
             {
                 self.score += 500 * list.len() as u64;
                 sever(boss, &list, &mut self.log, &mut self.sparks, &mut self.rng);
             }
+        }
+    }
+
+    /// Paralyse l'Araignée, où qu'elle soit dans la salle.
+    fn freeze(&mut self) {
+        let Some(boss) = self.boss.as_mut() else {
+            return;
+        };
+        boss.frozen = FROST_TIME;
+        self.sounds.push(Sound::Frost);
+        burst(
+            &mut self.sparks,
+            &mut self.rng,
+            boss.pos,
+            60,
+            300.0,
+            0.9,
+            Tint::Frost,
+        );
+    }
+
+    /// La pluie de flèches : elles surgissent tout autour de l'Araignée et
+    /// convergent sur elle, sans que l'archer ait à viser.
+    fn rain_arrows(&mut self, dt: f32) {
+        if self.volley_left <= 0.0 {
+            return;
+        }
+        let Some(target) = self.boss.as_ref().map(|b| b.pos) else {
+            return;
+        };
+        self.volley_left -= dt;
+        self.volley_gap -= dt;
+        if self.volley_gap > 0.0 {
+            return;
+        }
+        self.volley_gap += VOLLEY_GAP;
+        let room = Vec2::new(HALF_W, HALF_H);
+        for _ in 0..VOLLEY_ARROWS {
+            let around = Vec2::from_angle(self.rng.range(0.0, std::f32::consts::TAU));
+            // Un peu de dispersion, pour toucher aussi les membres.
+            let aside = around.perp() * self.rng.range(-45.0, 45.0);
+            let pos = (target + around * VOLLEY_DISTANCE).clamp(-room, room);
+            self.bullets.push(Bullet {
+                pos,
+                vel: (target + aside - pos).normalize_or(-around) * 620.0,
+                radius: 4.0,
+                damage: VOLLEY_DAMAGE,
+                source: Source::Volley,
+            });
         }
     }
 
@@ -506,9 +565,13 @@ impl Game {
         let mut i = 0;
         while i < bullets.len() {
             let b = &bullets[i];
-            let Source::Player(weapon) = b.source else {
-                i += 1;
-                continue;
+            let weapon = match b.source {
+                Source::Player(weapon) => Some(weapon),
+                Source::Volley => None,
+                Source::Boss(_) => {
+                    i += 1;
+                    continue;
+                }
             };
             let Some(idx) = boss.hit_test(b.pos, b.radius, archer) else {
                 i += 1;
@@ -552,7 +615,7 @@ impl Game {
         let culprit = match shot {
             Some(i) => match self.bullets.swap_remove(i).source {
                 Source::Boss(kind) => Some(kind),
-                Source::Player(_) => None,
+                Source::Player(_) | Source::Volley => None,
             },
             None => self
                 .boss
@@ -605,9 +668,8 @@ impl Game {
         self.score +=
             u64::from(boss.generation) * 1000 + ((60.0 - kill_time).max(0.0) * 50.0) as u64;
         self.clock = (self.clock + KILL_BONUS).min(MAX_CLOCK);
-        self.bombs = (self.bombs + 1).min(MAX_BOMBS);
-        self.bullets
-            .retain(|b| matches!(b.source, Source::Player(_)));
+        self.volley_left = 0.0;
+        self.bullets.retain(|b| !b.source.hostile());
         self.shake += 18.0;
         self.sounds.push(Sound::SpiderDown);
 
@@ -858,18 +920,6 @@ mod tests {
         g
     }
 
-    const BOMB: Input = Input {
-        axis: Vec2::ZERO,
-        aim: Vec2::ZERO,
-        fire: false,
-        focus: false,
-        switch_weapon: false,
-        bomb: true,
-        start: false,
-        pause: false,
-        add_time: false,
-    };
-
     fn put_down(g: &mut Game, kind: PickupKind, pos: Vec2) {
         let left = pickup::LIFETIME;
         g.pickups.items.push(pickup::Pickup { kind, pos, left });
@@ -906,20 +956,27 @@ mod tests {
                 assert!(item.pos.x.abs() < HALF_W && item.pos.y.abs() < HALF_H);
                 match item.kind {
                     PickupKind::Potion => potions += 1,
-                    PickupKind::Bomb => bombs += 1,
+                    PickupKind::Bomb(_) => bombs += 1,
                 }
             }
             seen = g.pickups.items.len();
         }
         assert!(
-            potions >= 2 && bombs >= 1,
+            potions >= 2 && bombs >= 2,
             "{potions} potions, {bombs} bombes"
         );
         assert!(seen <= 2, "les objets oubliés disparaissent");
     }
 
+    fn take(g: &mut Game, bomb: Bomb) {
+        let at = g.player.pos;
+        put_down(g, PickupKind::Bomb(bomb), at);
+        g.step(DT, &Input::default());
+        assert!(g.pickups.items.is_empty(), "elle part dès qu'on la touche");
+    }
+
     #[test]
-    fn a_bomb_clears_the_way_and_stuns_the_spider() {
+    fn the_blast_clears_the_way_and_shields_the_archer() {
         let mut g = facing_the_spider(150.0);
         let shot = |x: f32, source| Bullet {
             pos: Vec2::new(x, 0.0),
@@ -935,41 +992,56 @@ mod tests {
             shot(-200.0, Source::Player(Weapon::Bow)),
         ];
         let body = g.boss.as_ref().unwrap().parts[0].hp;
-        g.step(DT, &BOMB);
-        assert_eq!(g.bombs, START_BOMBS - 1);
+        take(&mut g, Bomb::Blast);
         assert_eq!(g.bullets.len(), 2, "seul le tir ennemi proche s'efface");
         let boss = g.boss.as_ref().unwrap();
         assert_eq!(boss.alive_count(PartKind::Leg), 0, "les pattes cèdent");
         assert_eq!(boss.parts[0].hp, body, "le corps est épargné");
 
-        let held = boss.pos;
         let clock = g.clock;
         idle(&mut g, 1.0);
-        assert_eq!(g.boss.as_ref().unwrap().pos, held, "elle reste sonnée");
-        assert!(clock - g.clock < 1.1, "et l'archer n'est pas blessé");
-        idle(&mut g, 1.0);
+        assert!(clock - g.clock < 1.1, "l'archer n'est pas blessé");
+    }
+
+    #[test]
+    fn the_volley_hurts_the_spider_without_aiming() {
+        let mut g = facing_the_spider(400.0);
+        g.player.invulnerable = 100.0;
+        let health = |g: &Game| -> f32 {
+            let parts = &g.boss.as_ref().unwrap().parts;
+            parts.iter().map(|p| p.hp.max(0.0)).sum()
+        };
+        let before = health(&g);
+        take(&mut g, Bomb::Volley);
+        idle(&mut g, 4.0);
+        assert!(before - health(&g) > 80.0, "{} dégâts", before - health(&g));
+        assert_eq!(g.log.damage_bow + g.log.damage_crossbow, 0.0);
+        assert!(g.bullets.iter().all(|b| b.source != Source::Volley));
+    }
+
+    #[test]
+    fn frost_paralyses_the_spider_for_a_while() {
+        let mut g = facing_the_spider(400.0);
+        take(&mut g, Bomb::Frost);
+        let held = g.boss.as_ref().unwrap().pos;
+        g.bullets.clear();
+        idle(&mut g, FROST_TIME - 0.5);
+        assert_eq!(g.boss.as_ref().unwrap().pos, held);
+        assert!(g.bullets.is_empty(), "elle ne crache plus");
+        idle(&mut g, 1.5);
         assert_ne!(g.boss.as_ref().unwrap().pos, held, "puis elle repart");
     }
 
     #[test]
-    fn a_far_spider_is_not_stunned() {
-        let mut g = facing_the_spider(500.0);
-        g.step(DT, &BOMB);
-        assert_eq!(g.boss.as_ref().unwrap().stunned, 0.0);
-    }
-
-    #[test]
-    fn bombs_run_out_and_are_not_wasted_during_the_descent() {
+    fn bombs_wait_for_the_spider_to_land() {
         let mut g = started();
-        g.step(DT, &BOMB);
-        assert_eq!(g.bombs, START_BOMBS, "l'Araignée descend encore");
-
-        let mut g = facing_the_spider(500.0);
-        for _ in 0..START_BOMBS + 3 {
-            g.step(DT, &BOMB);
-        }
-        assert_eq!(g.bombs, 0);
-        assert!(!g.sounds.contains(&Sound::Blast));
+        let at = g.player.pos;
+        put_down(&mut g, PickupKind::Bomb(Bomb::Frost), at);
+        g.step(DT, &Input::default());
+        assert_eq!(g.pickups.items.len(), 1);
+        idle(&mut g, 2.0);
+        assert!(g.pickups.items.is_empty());
+        assert!(g.boss.as_ref().unwrap().frozen > 0.0);
     }
 
     #[test]

@@ -36,7 +36,6 @@ struct Latch {
     switch_weapon: bool,
     start: bool,
     pause: bool,
-    bomb: bool,
     add_time: bool,
 }
 
@@ -204,7 +203,7 @@ const PAUSE_QUIT: &str = if cfg!(target_arch = "wasm32") {
 
 /// Déplacement : flèches, ou ZQSD en AZERTY (WASD en QWERTY : ce sont les
 /// mêmes touches physiques). Tir : clic gauche. Lent : clic droit ou Maj.
-/// Arme : Espace, E ou molette. Bombe : F ou clic du milieu.
+/// Arme : Espace, E ou molette.
 const LEFT: [KeyCode; 2] = [KeyCode::ArrowLeft, KeyCode::KeyA];
 const RIGHT: [KeyCode; 2] = [KeyCode::ArrowRight, KeyCode::KeyD];
 const UP: [KeyCode; 2] = [KeyCode::ArrowUp, KeyCode::KeyW];
@@ -222,7 +221,6 @@ fn latch_input(
     latch.start |= mouse.just_pressed(MouseButton::Left)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Space);
-    latch.bomb |= keys.just_pressed(KeyCode::KeyF) || mouse.just_pressed(MouseButton::Middle);
     latch.pause |= keys.just_pressed(KeyCode::KeyP);
     latch.add_time |= keys.just_pressed(KeyCode::KeyT);
 }
@@ -330,7 +328,6 @@ fn step(
         focus: mouse.pressed(MouseButton::Right) || keys.any_pressed(FOCUS_KEYS),
         switch_weapon: std::mem::take(&mut latch.switch_weapon),
         start: std::mem::take(&mut latch.start),
-        bomb: std::mem::take(&mut latch.bomb),
         pause: std::mem::take(&mut latch.pause),
         add_time: std::mem::take(&mut latch.add_time),
     };
@@ -375,16 +372,12 @@ fn update_hud(
         text.0 = match game.mode {
             Mode::Title => format!("RECORD {}", game.best),
             _ => format!(
-                "BOUGIE {:4.1}\nBUTIN {}\n{} · mue {}\n{}\nBOMBES {}",
+                "BOUGIE {:4.1}\nBUTIN {}\n{} · mue {}\n{}",
                 game.clock,
                 game.score,
                 game.genome.stage_name(),
                 game.generation(),
-                game.player.weapon.label(),
-                match game.bombs {
-                    0 => "—".to_string(),
-                    n => "●".repeat(n as usize),
-                }
+                game.player.weapon.label()
             ),
         };
         if game.dev_mode {
@@ -406,8 +399,11 @@ fn update_hud(
                 Tenez tant que brûle la bougie.\n\n\
                 ZQSD / flèches : se déplacer    Souris : viser\n\
                 Clic gauche : tirer    Clic droit / Maj : pas lent\n\
-                Espace / molette : arc ou arbalète    F / clic du milieu : bombe\n\
-                Potions : +10 s de bougie\n\
+                Espace / molette : arc ou arbalète\n\
+                \n\
+                À ramasser : la potion rend 10 s de bougie,\n\
+                la bombe explose, les flèches pleuvent sur l'Araignée,\n\
+                le cristal de givre la paralyse\n\n\
                 {PAUSE_QUIT}\n\n\
                 Cliquez pour prendre les armes"
             ),

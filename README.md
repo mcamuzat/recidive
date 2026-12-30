@@ -37,7 +37,6 @@ Aucun paquet système n'est nécessaire : le son passe par `pw-cat` ou
 | Tirer            | clic gauche (maintenu)                          |
 | Pas lent         | clic droit ou Maj (resserre aussi la volée)     |
 | Changer d'arme   | Espace, E ou molette                            |
-| Bombe            | F ou clic du milieu                             |
 | Plein écran      | F11 (Échap pour en sortir)                      |
 | Pause / quitter  | P / Échap                                       |
 | Couper la musique / les bruitages | M / B                          |
@@ -57,13 +56,20 @@ carreaux serrés et rapides ; la meilleure de loin, en pleine course).
 
 ## Potions et bombes
 
-Un objet apparaît près de l'archer toutes les 13 s environ (jusqu'à 20 s au
-fil des mues) et disparaît au bout de 14 s : deux potions, puis une bombe.
+Un objet apparaît près de l'archer toutes les 8 s environ (jusqu'à 15 s au
+fil des mues) et disparaît au bout de 14 s : une potion, puis une bombe tirée
+au hasard, et ainsi de suite. Tout se déclenche dès qu'on le ramasse.
 
-- **Potion** : +10 s de bougie, soit une blessure effacée.
-- **Bombe** : efface les tirs ennemis à 330 px à la ronde, abîme tous les
-  membres à portée (pas le corps), sonne l'Araignée et protège l'archer
-  pendant 1,5 s. Deux au départ, une de plus par victoire, cinq au maximum.
+- **Potion** (fiole rose) : +10 s de bougie, soit une blessure effacée.
+- **Explosion** (bombe à mèche) : efface les tirs ennemis à 330 px à la
+  ronde, abîme tous les membres à portée (pas le corps) et protège l'archer
+  pendant 1,5 s.
+- **Pluie de flèches** (trois flèches) : une centaine de flèches convergent
+  sur l'Araignée, de tous les côtés.
+- **Givre** (cristal bleu) : paralyse l'Araignée pendant 4 s.
+
+Entre deux combats et pendant la descente de l'Araignée, les bombes restent
+au sol sans se déclencher.
 
 ## L'Araignée
 

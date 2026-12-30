@@ -12,8 +12,6 @@ pub const FADING: f32 = 4.0;
 const REACH: f32 = 26.0;
 /// Attente avant le premier objet d'une partie.
 const FIRST_DROP: f32 = 8.0;
-/// Un objet sur trois est une bombe, les autres des potions.
-const BOMB_EVERY: u32 = 3;
 /// Distance au mur : un objet reste toujours accessible.
 const WALL_MARGIN: f32 = 60.0;
 
@@ -21,7 +19,22 @@ const WALL_MARGIN: f32 = 60.0;
 pub enum PickupKind {
     /// Rend du temps à la bougie.
     Potion,
-    Bomb,
+    /// Se déclenche dès que l'archer la ramasse.
+    Bomb(Bomb),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bomb {
+    /// Explose autour de l'archer et dégage le chemin.
+    Blast,
+    /// Une pluie de flèches s'abat sur l'Araignée.
+    Volley,
+    /// Le givre paralyse l'Araignée.
+    Frost,
+}
+
+impl Bomb {
+    pub const ALL: [Bomb; 3] = [Bomb::Blast, Bomb::Volley, Bomb::Frost];
 }
 
 #[derive(Debug, Clone)]
@@ -52,7 +65,7 @@ impl Default for Pickups {
 impl Pickups {
     /// Les objets se font plus rares au fil des mues, jusqu'à un plancher.
     fn interval(generation: u32) -> f32 {
-        12.0 + generation.min(8) as f32
+        7.0 + generation.min(8) as f32
     }
 
     /// Fait apparaître un objet près de l'archer quand son heure est venue.
@@ -63,8 +76,10 @@ impl Pickups {
         }
         self.next_drop = Self::interval(generation);
         self.dropped += 1;
-        let kind = if self.dropped.is_multiple_of(BOMB_EVERY) {
-            PickupKind::Bomb
+        // Une potion, puis une bombe au hasard, et ainsi de suite.
+        let kind = if self.dropped.is_multiple_of(2) {
+            let pick = (rng.unit() * Bomb::ALL.len() as f32) as usize;
+            PickupKind::Bomb(Bomb::ALL[pick])
         } else {
             PickupKind::Potion
         };
@@ -78,9 +93,14 @@ impl Pickups {
     }
 
     /// Fait vieillir les objets et rend ceux que l'archer vient de ramasser.
-    pub fn collect(&mut self, dt: f32, archer: Vec2) -> Vec<PickupKind> {
+    /// Sans Araignée au sol (`armed` faux), les bombes attendent : elles
+    /// partiraient pour rien.
+    pub fn collect(&mut self, dt: f32, archer: Vec2, armed: bool) -> Vec<PickupKind> {
         let mut found = Vec::new();
         self.items.retain_mut(|item| {
+            if !armed && matches!(item.kind, PickupKind::Bomb(_)) {
+                return true;
+            }
             item.left -= dt;
             let taken = item.pos.distance(archer) < REACH;
             if taken {

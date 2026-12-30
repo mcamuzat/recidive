@@ -79,8 +79,8 @@ pub struct Boss {
     /// Temps restant de la descente : l'Araignée ne crache rien et ne peut
     /// pas être touchée tant qu'elle pend à son fil.
     pub descent: f32,
-    /// Temps pendant lequel une bombe la laisse immobile et muette.
-    pub stunned: f32,
+    /// Temps pendant lequel le givre la laisse immobile et muette.
+    pub frozen: f32,
     fire_rate: f32,
     bullet_speed: f32,
 }
@@ -150,7 +150,7 @@ impl Boss {
             generation: genome.generation,
             time: 0.0,
             descent: DESCENT,
-            stunned: 0.0,
+            frozen: 0.0,
             fire_rate: genome.fire_rate,
             bullet_speed: genome.bullet_speed,
         };
@@ -271,7 +271,7 @@ impl Boss {
 
     /// L'Araignée est en train de fondre sur l'archer.
     pub fn lunging(&self) -> bool {
-        self.descent <= 0.0 && self.stunned <= 0.0 && self.time % HUNT_CYCLE > HUNT_CYCLE - LUNGE
+        self.descent <= 0.0 && self.frozen <= 0.0 && self.time % HUNT_CYCLE > HUNT_CYCLE - LUNGE
     }
 
     /// Nombre de fils de soie tendus, prêts à partir.
@@ -376,8 +376,8 @@ impl Boss {
             self.descent = (self.descent - dt).max(0.0);
             return;
         }
-        if self.stunned > 0.0 {
-            self.stunned = (self.stunned - dt).max(0.0);
+        if self.frozen > 0.0 {
+            self.frozen = (self.frozen - dt).max(0.0);
             return;
         }
         self.hunt(dt, target);

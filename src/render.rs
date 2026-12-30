@@ -8,7 +8,7 @@ use bevy::prelude::*;
 
 use recidive::sim::boss::{Boss, DESCENT, Part, SpinneretState};
 use recidive::sim::genome::PartKind;
-use recidive::sim::pickup::{FADING, Pickup, PickupKind};
+use recidive::sim::pickup::{Bomb, FADING, Pickup, PickupKind};
 use recidive::sim::player::{INVULNERABLE, Weapon};
 use recidive::sim::{
     BLAST_RADIUS, BLAST_TIME, Blast, Bullet, Game, HALF_H, HALF_W, MAX_CLOCK, Mode, Source, Tint,
@@ -28,6 +28,8 @@ const VENOM: Color = Color::srgb(0.55, 1.0, 0.3);
 const SILK: Color = Color::srgb(0.95, 0.95, 1.0);
 const BLOOD: Color = Color::srgb(0.85, 0.08, 0.12);
 const POTION: Color = Color::srgb(1.0, 0.35, 0.65);
+const ICE: Color = Color::srgb(0.45, 0.85, 1.0);
+const IRON: Color = Color::srgb(0.3, 0.32, 0.38);
 const GLASS: Color = Color::srgb(0.75, 0.9, 1.0);
 pub const WARNING: Color = Color::srgb(1.0, 0.3, 0.3);
 
@@ -78,11 +80,7 @@ pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
 
     for item in &game.pickups.items {
         draw_pickup(gizmos, item, t);
-        let color = match item.kind {
-            PickupKind::Potion => POTION,
-            PickupKind::Bomb => FLAME,
-        };
-        draw_offscreen_marker(gizmos, item.pos, color, view);
+        draw_offscreen_marker(gizmos, item.pos, pickup_color(item.kind), view);
     }
     if let Some(blast) = &game.blast {
         draw_blast(gizmos, blast);
@@ -94,6 +92,9 @@ pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
             draw_descent(gizmos, boss, view, t);
         }
         draw_spider(gizmos, boss, game.player.pos);
+        if boss.frozen > 0.0 {
+            draw_frost(gizmos, boss, t);
+        }
         draw_offscreen_marker(
             gizmos,
             boss.pos,
@@ -107,6 +108,7 @@ pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
     for s in &game.sparks {
         let color = match s.tint {
             Tint::Player => GOLD,
+            Tint::Frost => ICE,
             Tint::Part(kind) => part_color(kind, generation),
         };
         gizmos.line_2d(
@@ -121,6 +123,42 @@ pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
     draw_candle(gizmos, game.clock, t, view);
 }
 
+fn pickup_color(kind: PickupKind) -> Color {
+    match kind {
+        PickupKind::Potion => POTION,
+        PickupKind::Bomb(Bomb::Blast) => FLAME,
+        PickupKind::Bomb(Bomb::Volley) => GOLD,
+        PickupKind::Bomb(Bomb::Frost) => ICE,
+    }
+}
+
+/// Un cristal de givre à six branches barbelées.
+fn draw_snowflake(gizmos: &mut Gizmos, at: Vec2, radius: f32, rotation: f32, color: Color) {
+    for k in 0..6 {
+        let dir = Vec2::from_angle(rotation + k as f32 * TAU / 6.0);
+        gizmos.line_2d(at, at + dir * radius, color);
+        let fork = at + dir * radius * 0.6;
+        for side in [-1.0, 1.0] {
+            let barb = Vec2::from_angle(side * PI / 4.0).rotate(dir);
+            gizmos.line_2d(fork, fork + barb * radius * 0.35, color);
+        }
+    }
+}
+
+/// La gangue de givre qui paralyse l'Araignée ; elle clignote avant de céder.
+fn draw_frost(gizmos: &mut Gizmos, boss: &Boss, t: f32) {
+    if boss.frozen < 1.0 && (t * 10.0) as i32 % 2 == 0 {
+        return;
+    }
+    polygon(gizmos, boss.pos, 92.0, 6, 0.0, ICE.with_alpha(0.8));
+    polygon(gizmos, boss.pos, 84.0, 6, FRAC_PI_2, ICE.with_alpha(0.4));
+    draw_snowflake(gizmos, boss.pos, 84.0, 0.0, ICE.with_alpha(0.5));
+    for part in (1..boss.parts.len()).filter(|&i| boss.parts[i].alive) {
+        let r = boss.parts[part].radius * 0.8;
+        draw_snowflake(gizmos, boss.world_pos(part), r, 0.3, ICE);
+    }
+}
+
 /// Une fiole ou une bombe au sol, dans un halo ; elle clignote avant de
 /// disparaître.
 fn draw_pickup(gizmos: &mut Gizmos, item: &Pickup, t: f32) {
@@ -128,10 +166,10 @@ fn draw_pickup(gizmos: &mut Gizmos, item: &Pickup, t: f32) {
         return;
     }
     let at = |x: f32, y: f32| item.pos + Vec2::new(x, y);
-    let halo = 22.0 + (t * 4.0).sin() * 3.0;
+    let halo = 25.0 + (t * 4.0).sin() * 3.0;
+    gizmos.circle_2d(item.pos, halo, pickup_color(item.kind).with_alpha(0.45));
     match item.kind {
         PickupKind::Potion => {
-            gizmos.circle_2d(item.pos, halo, POTION.with_alpha(0.35));
             let neck = [at(-3.0, 13.0), at(-3.0, 5.0)];
             let belly = [
                 at(-10.0, -7.0),
@@ -149,19 +187,44 @@ fn draw_pickup(gizmos: &mut Gizmos, item: &Pickup, t: f32) {
                 gizmos.line_2d(at(-half, y), at(half, y), POTION);
             }
         }
-        PickupKind::Bomb => {
-            gizmos.circle_2d(item.pos, halo, FLAME.with_alpha(0.35));
-            for r in [10.0, 7.0] {
-                gizmos.circle_2d(at(0.0, -2.0), r, STEEL);
+        PickupKind::Bomb(Bomb::Blast) => {
+            // Une boule de fonte pleine, son reflet, et la mèche allumée.
+            let ball = at(-2.0, -3.0);
+            for k in 1..=6 {
+                gizmos.circle_2d(ball, k as f32 * 2.0, IRON);
             }
-            let tip = at(9.0, 14.0);
-            gizmos.linestrip_2d([at(3.0, 8.0), at(5.0, 12.0), tip], BONE);
-            gizmos.circle_2d(tip, 2.5 + (t * 25.0).sin(), FLAME);
+            gizmos.circle_2d(ball, 13.0, STEEL);
+            gizmos.linestrip_2d([at(-9.0, 0.0), at(-7.5, 3.0), at(-4.5, 5.0)], Color::WHITE);
+            let tip = at(12.0, 15.0);
+            gizmos.linestrip_2d([at(6.0, 7.0), at(8.0, 13.0), tip], BONE);
+            let spark = 4.0 + (t * 25.0).sin();
+            for k in 0..4 {
+                let ray = Vec2::from_angle(k as f32 * PI / 4.0) * spark;
+                gizmos.line_2d(tip - ray, tip + ray, FLAME);
+            }
         }
+        PickupKind::Bomb(Bomb::Volley) => {
+            // Trois flèches côte à côte, celle du milieu devant.
+            for (x, tip) in [(-9.0, 9.0), (0.0, 15.0), (9.0, 9.0)] {
+                draw_arrow(gizmos, at(x, tip), Vec2::Y, 25.0);
+            }
+        }
+        PickupKind::Bomb(Bomb::Frost) => draw_snowflake(gizmos, item.pos, 15.0, FRAC_PI_2, ICE),
     }
 }
 
-/// L'onde de choc d'une bombe, jusqu'à la limite de sa portée.
+/// Une flèche : hampe, pointe et empennage.
+fn draw_arrow(gizmos: &mut Gizmos, tip: Vec2, dir: Vec2, length: f32) {
+    let (side, tail) = (dir.perp(), tip - dir * length);
+    gizmos.line_2d(tail, tip, BONE);
+    let barbs = tip - dir * 6.0;
+    gizmos.linestrip_2d([barbs + side * 3.5, tip, barbs - side * 3.5], STEEL);
+    for s in [-3.0, 3.0] {
+        gizmos.line_2d(tail + dir * 4.0, tail + side * s, GOLD);
+    }
+}
+
+/// L'onde de choc de l'explosion, jusqu'à la limite de sa portée.
 fn draw_blast(gizmos: &mut Gizmos, blast: &Blast) {
     let progress = 1.0 - blast.left / BLAST_TIME;
     // Vive au départ, elle ralentit en atteignant sa portée.
@@ -420,6 +483,7 @@ fn draw_projectile(gizmos: &mut Gizmos, b: &Bullet, generation: u32) {
     let dir = b.vel.normalize_or(Vec2::Y);
     let side = dir.perp();
     match b.source {
+        Source::Volley => draw_arrow(gizmos, b.pos + dir * 6.0, dir, 20.0),
         Source::Player(Weapon::Bow) => {
             let tip = b.pos + dir * 6.0;
             gizmos.line_2d(b.pos - dir * 10.0, tip, BONE.with_alpha(0.85));

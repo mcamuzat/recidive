@@ -210,11 +210,12 @@ impl FightLog {
         PartKind::ALL.iter().map(|&k| self.hits_by_kind[k]).sum()
     }
 
-    pub fn record_damage(&mut self, kind: PartKind, weapon: Weapon, amount: f32) {
+    pub fn record_damage(&mut self, kind: PartKind, weapon: Option<Weapon>, amount: f32) {
         self.damage_by_kind[kind] += amount;
         match weapon {
-            Weapon::Bow => self.damage_bow += amount,
-            Weapon::Crossbow => self.damage_crossbow += amount,
+            Some(Weapon::Bow) => self.damage_bow += amount,
+            Some(Weapon::Crossbow) => self.damage_crossbow += amount,
+            None => {}
         }
     }
 }
