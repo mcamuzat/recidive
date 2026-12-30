@@ -19,6 +19,9 @@ pub fn cooldown(sound: Sound) -> f32 {
         | Sound::Descent
         | Sound::Hurt
         | Sound::SpiderDown
+        | Sound::Potion
+        | Sound::BombFound
+        | Sound::Blast
         | Sound::Toll
         | Sound::CandleOut => 0.0,
     }
@@ -168,6 +171,28 @@ pub fn tones(sound: Sound, rng: &mut Rng, out: &mut Vec<Tone>) {
                     tone.delay = 0.7 + i as f32 * 0.14;
                 }
             }
+        }
+        // Trois gorgées qui montent, puis un tintement de verre.
+        Sound::Potion => {
+            for (i, freq) in [392.0, 523.3, 659.3].into_iter().enumerate() {
+                out.push(
+                    Tone::new(Wave::Sine, freq * 0.8, 0.06, 0.2)
+                        .glide(freq, 0.05)
+                        .delay(i as f32 * 0.08),
+                );
+            }
+            out.push(Tone::new(Wave::Sine, 1_568.0, 0.25, 0.1).delay(0.24));
+        }
+        // Un poids de fonte dans la besace.
+        Sound::BombFound => {
+            out.push(thud(300.0, 0.06, 0.3));
+            out.push(Tone::new(Wave::Triangle, 520.0, 0.08, 0.14).delay(0.07));
+        }
+        // La déflagration, puis le grondement sous la voûte.
+        Sound::Blast => {
+            out.push(breath(9_000.0, 300.0, 0.5, 0.45));
+            out.push(thud(180.0, 0.35, 0.8));
+            out.push(breath(700.0, 120.0, 1.3, 0.4).delay(0.08));
         }
         Sound::Toll => bell(392.0, 0.3, 0.16, out),
         // Un dernier souffle, et le glas.

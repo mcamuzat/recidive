@@ -4,10 +4,11 @@ Jeu de tir en arène, médiéval et vu de dessus, en Rust/Bevy. Au fond d'un
 donjon, un archer qui vise à la souris affronte l'Araignée géante. Elle
 rôde autour de lui, lui fait face et fond sur lui ; elle revient sans cesse : après chaque victoire,
 elle mue en fonction de la façon dont vous l'avez abattue. Pas de vies, une
-bougie : chaque blessure en consume 10 s, chaque Araignée abattue en rend 20.
+bougie : chaque blessure en consume 10 s, chaque Araignée abattue en rend 20,
+chaque potion ramassée 10.
 Quand la bougie s'éteint, la partie est finie.
 
-La salle (1600 × 1200) est plus grande que la fenêtre (960 × 720) : la
+La salle (1600 × 1200) est plus grande que la vue (960 × 720, davantage sur un écran large) : la
 caméra suit l'archer. Une flèche au bord de l'écran montre l'Araignée quand
 elle est hors champ ; à chaque mue, elle redescend du plafond au bout de son
 fil, près de l'archer, et ne peut pas être touchée pendant la descente.
@@ -36,6 +37,8 @@ Aucun paquet système n'est nécessaire : le son passe par `pw-cat` ou
 | Tirer            | clic gauche (maintenu)                          |
 | Pas lent         | clic droit ou Maj (resserre aussi la volée)     |
 | Changer d'arme   | Espace, E ou molette                            |
+| Bombe            | F ou clic du milieu                             |
+| Plein écran      | F11 (Échap pour en sortir)                      |
 | Pause / quitter  | P / Échap                                       |
 | Couper la musique / les bruitages | M / B                          |
 
@@ -50,6 +53,16 @@ besoin. Les parties en mode développeur ne comptent pas pour le record.
 
 Deux armes : l'**arc** (volée de cinq flèches, couvre large) et
 l'**arbalète** (deux carreaux serrés et lourds).
+
+## Potions et bombes
+
+Un objet apparaît près de l'archer toutes les 13 s environ (jusqu'à 20 s au
+fil des mues) et disparaît au bout de 14 s : deux potions, puis une bombe.
+
+- **Potion** : +10 s de bougie, soit une blessure effacée.
+- **Bombe** : efface les tirs ennemis à 330 px à la ronde, abîme tous les
+  membres à portée (pas le corps), sonne l'Araignée et protège l'archer
+  pendant 1,5 s. Deux au départ, une de plus par victoire, cinq au maximum.
 
 ## L'Araignée
 

@@ -6,16 +6,20 @@ mod render;
 #[cfg_attr(target_arch = "wasm32", path = "sound_web.rs")]
 mod sound;
 
+use bevy::camera::ScalingMode;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow, WindowResolution};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::window::{MonitorSelection, WindowMode};
 
 use recidive::audio::music::Cue;
 use recidive::sim::{DT, Game, HALF_H, HALF_W, Input, Mode};
 
 use render::Viewport;
 
-/// Demi-dimensions de la fenêtre, plus petite que la salle.
+/// Demi-dimensions de la vue, plus petite que la salle. Une fenêtre plus
+/// large ou plus haute que 4:3 en montre davantage, jamais moins.
 const VIEW_HALF: Vec2 = Vec2::new(480.0, 360.0);
 /// Raideur du suivi de caméra (par seconde).
 const CAMERA_FOLLOW: f32 = 8.0;
@@ -32,6 +36,7 @@ struct Latch {
     switch_weapon: bool,
     start: bool,
     pause: bool,
+    bomb: bool,
     add_time: bool,
 }
 
@@ -49,6 +54,10 @@ struct Aim(Vec2);
 /// Centre de la vue dans la salle, sans le tremblement d'écran.
 #[derive(Resource, Default)]
 struct Focus(Vec2);
+
+/// Demi-dimensions de la salle visibles dans la fenêtre actuelle.
+#[derive(Resource)]
+struct View(Vec2);
 
 #[derive(Component)]
 struct HudText;
@@ -92,7 +101,6 @@ fn main() {
                     (VIEW_HALF.x * 2.0) as u32,
                     (VIEW_HALF.y * 2.0) as u32,
                 ),
-                resizable: false,
                 // Web : le jeu dessine dans le <canvas> de `web/index.html`.
                 #[cfg(target_arch = "wasm32")]
                 canvas: Some("#recidive".into()),
@@ -112,11 +120,15 @@ fn main() {
         .init_resource::<Muted>()
         .init_resource::<Aim>()
         .init_resource::<Focus>()
+        .insert_resource(View(VIEW_HALF))
         .add_systems(Startup, (setup, start_audio))
         .add_systems(
             Update,
             (
+                #[cfg(not(target_arch = "wasm32"))]
+                toggle_fullscreen,
                 latch_input,
+                fit_view,
                 follow_archer,
                 track_cursor,
                 draw,
@@ -145,7 +157,16 @@ fn setup(
     let (config, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     config.line.width = 2.0;
 
-    commands.spawn(Camera2d);
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: VIEW_HALF.x * 2.0,
+                min_height: VIEW_HALF.y * 2.0,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+    ));
     commands.spawn((
         HudText,
         Text::new(""),
@@ -176,14 +197,14 @@ fn setup(
 
 /// On ne quitte pas un jeu dans le navigateur : seule la pause reste.
 const PAUSE_QUIT: &str = if cfg!(target_arch = "wasm32") {
-    "P : pause    M : musique    B : bruitages"
+    "P : pause    M : musique    B : bruitages    F11 : plein écran"
 } else {
-    "P : pause    M : musique    B : bruitages\nÉchap : quitter"
+    "P : pause    M : musique    B : bruitages\nF11 : plein écran    Échap : quitter"
 };
 
 /// Déplacement : flèches, ou ZQSD en AZERTY (WASD en QWERTY : ce sont les
 /// mêmes touches physiques). Tir : clic gauche. Lent : clic droit ou Maj.
-/// Arme : Espace, E ou molette.
+/// Arme : Espace, E ou molette. Bombe : F ou clic du milieu.
 const LEFT: [KeyCode; 2] = [KeyCode::ArrowLeft, KeyCode::KeyA];
 const RIGHT: [KeyCode; 2] = [KeyCode::ArrowRight, KeyCode::KeyD];
 const UP: [KeyCode; 2] = [KeyCode::ArrowUp, KeyCode::KeyW];
@@ -196,30 +217,77 @@ fn latch_input(
     mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     mut latch: ResMut<Latch>,
-    mut exit: MessageWriter<AppExit>,
 ) {
-    // Pas dans le navigateur : arrêter le jeu y laisserait une page figée.
-    if cfg!(not(target_arch = "wasm32")) && keys.just_pressed(KeyCode::Escape) {
-        exit.write(AppExit::Success);
-    }
     latch.switch_weapon |= keys.any_just_pressed(SWITCH_KEYS) || scroll.delta.y != 0.0;
     latch.start |= mouse.just_pressed(MouseButton::Left)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Space);
+    latch.bomb |= keys.just_pressed(KeyCode::KeyF) || mouse.just_pressed(MouseButton::Middle);
     latch.pause |= keys.just_pressed(KeyCode::KeyP);
     latch.add_time |= keys.just_pressed(KeyCode::KeyT);
 }
 
+/// F11 bascule en plein écran. Échap en sort, puis quitte le jeu. Dans le
+/// navigateur, c'est la page (`web/index.html`) qui s'en charge, et on ne
+/// quitte pas : cela laisserait une page figée.
+#[cfg(not(target_arch = "wasm32"))]
+fn toggle_fullscreen(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut window: Query<&mut Window, With<PrimaryWindow>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let (toggle, escape) = (
+        keys.just_pressed(KeyCode::F11),
+        keys.just_pressed(KeyCode::Escape),
+    );
+    if !toggle && !escape {
+        return;
+    }
+    let Ok(mut window) = window.single_mut() else {
+        return;
+    };
+    if window.mode != WindowMode::Windowed {
+        window.mode = WindowMode::Windowed;
+    } else if toggle {
+        window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+    } else {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Adapte la vue et la taille des textes à la fenêtre ; même règle que le
+/// `ScalingMode::AutoMin` de la caméra.
+fn fit_view(
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut view: ResMut<View>,
+    mut ui_scale: ResMut<UiScale>,
+) {
+    let Ok(window) = window.single() else {
+        return;
+    };
+    let size = Vec2::new(window.width(), window.height());
+    // Fenêtre réduite : rien à cadrer.
+    if size.min_element() < 1.0 {
+        return;
+    }
+    let zoom = (size / (2.0 * VIEW_HALF)).min_element();
+    view.0 = size / (2.0 * zoom);
+    if ui_scale.0 != zoom {
+        ui_scale.0 = zoom;
+    }
+}
+
 /// La caméra suit l'archer en douceur, sans jamais montrer l'extérieur de
 /// la salle.
-fn follow_archer(sim: Res<Sim>, time: Res<Time>, mut focus: ResMut<Focus>) {
+fn follow_archer(sim: Res<Sim>, time: Res<Time>, view: Res<View>, mut focus: ResMut<Focus>) {
     let game = &sim.0;
     let goal = match game.mode {
         Mode::Title => Vec2::ZERO,
         _ => game.player.pos,
     };
     let blend = 1.0 - (-CAMERA_FOLLOW * time.delta_secs()).exp();
-    let limit = Vec2::new(HALF_W, HALF_H) - VIEW_HALF;
+    // Écran très large : la salle entière tient, la vue reste centrée.
+    let limit = (Vec2::new(HALF_W, HALF_H) - view.0).max(Vec2::ZERO);
     focus.0 = focus.0.lerp(goal, blend).clamp(-limit, limit);
 }
 
@@ -229,6 +297,7 @@ fn follow_archer(sim: Res<Sim>, time: Res<Time>, mut focus: ResMut<Focus>) {
 fn track_cursor(
     window: Query<&Window, With<PrimaryWindow>>,
     focus: Res<Focus>,
+    view: Res<View>,
     mut aim: ResMut<Aim>,
 ) {
     let Ok(window) = window.single() else {
@@ -236,7 +305,7 @@ fn track_cursor(
     };
     if let Some(cursor) = window.cursor_position() {
         let size = Vec2::new(window.width(), window.height());
-        let offset = (cursor - size / 2.0) * (2.0 * VIEW_HALF / size);
+        let offset = (cursor - size / 2.0) * (2.0 * view.0 / size);
         aim.0 = focus.0 + Vec2::new(offset.x, -offset.y);
     }
 }
@@ -261,6 +330,7 @@ fn step(
         focus: mouse.pressed(MouseButton::Right) || keys.any_pressed(FOCUS_KEYS),
         switch_weapon: std::mem::take(&mut latch.switch_weapon),
         start: std::mem::take(&mut latch.start),
+        bomb: std::mem::take(&mut latch.bomb),
         pause: std::mem::take(&mut latch.pause),
         add_time: std::mem::take(&mut latch.add_time),
     };
@@ -277,6 +347,7 @@ fn draw(
     time: Res<Time>,
     aim: Res<Aim>,
     focus: Res<Focus>,
+    visible: Res<View>,
     mut gizmos: Gizmos,
     mut camera: Query<&mut Transform, With<Camera2d>>,
 ) {
@@ -288,7 +359,7 @@ fn draw(
     }
     let view = Viewport {
         center: focus.0,
-        half: VIEW_HALF,
+        half: visible.0,
     };
     render::draw_scene(&mut gizmos, game, t, &view);
     render::draw_crosshair(&mut gizmos, aim.0, game.player.weapon);
@@ -304,12 +375,16 @@ fn update_hud(
         text.0 = match game.mode {
             Mode::Title => format!("RECORD {}", game.best),
             _ => format!(
-                "BOUGIE {:4.1}\nBUTIN {}\n{} · mue {}\n{}",
+                "BOUGIE {:4.1}\nBUTIN {}\n{} · mue {}\n{}\nBOMBES {}",
                 game.clock,
                 game.score,
                 game.genome.stage_name(),
                 game.generation(),
-                game.player.weapon.label()
+                game.player.weapon.label(),
+                match game.bombs {
+                    0 => "—".to_string(),
+                    n => "●".repeat(n as usize),
+                }
             ),
         };
         if game.dev_mode {
@@ -331,7 +406,8 @@ fn update_hud(
                 Tenez tant que brûle la bougie.\n\n\
                 ZQSD / flèches : se déplacer    Souris : viser\n\
                 Clic gauche : tirer    Clic droit / Maj : pas lent\n\
-                Espace / molette : arc ou arbalète\n\
+                Espace / molette : arc ou arbalète    F / clic du milieu : bombe\n\
+                Potions : +10 s de bougie\n\
                 {PAUSE_QUIT}\n\n\
                 Cliquez pour prendre les armes"
             ),

@@ -6,15 +6,28 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
-  /* Taille fixe, celle de la fenêtre native (VIEW_HALF × 2) : la visée à
-     la souris en dépend. */
-  #recidive { display: block; width: 960px; height: 720px; outline: none; }
+  /* La taille de la fenêtre native, réduite si la page est plus petite ;
+     tout l'écran en plein écran. `!important` : winit pose aussi une taille. */
+  #recidive {
+    display: block; outline: none;
+    width: min(960px, 100vw, 133.333vh) !important;
+    height: min(720px, 75vw, 100vh) !important;
+  }
+  :fullscreen #recidive { width: 100vw !important; height: 100vh !important; }
+  #full {
+    position: fixed; right: 8px; bottom: 8px; padding: 6px 12px; cursor: pointer;
+    color: #eddeb8; background: #1b1820; border: 1px solid #615966; border-radius: 4px;
+    font: 14px serif;
+  }
+  #full:hover { background: #2c2733; }
+  :fullscreen #full, :fullscreen #fps { display: none; }
   #fps { position: fixed; left: 8px; bottom: 6px; color: #8f8; font: 13px monospace; pointer-events: none; }
 </style>
 </head>
 <body>
 <canvas id="recidive" tabindex="0"></canvas>
 <div id="fps"></div>
+<button id="full" type="button">Plein écran (F11)</button>
 <script type="module">
   // Images par seconde du navigateur, pour juger de la vitesse.
   const fps = document.getElementById('fps');
@@ -28,6 +41,27 @@
   canvas.focus();
   // Le clic droit sert au pas lent : pas de menu du navigateur.
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // Plein écran de la page entière : le jeu suit la taille du canvas.
+  const full = document.getElementById('full');
+  if (!document.fullscreenEnabled) full.remove();
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (e) {
+      console.warn('pas de plein écran :', e);
+    }
+    canvas.focus();
+  }
+  full.addEventListener('click', toggleFullscreen);
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'F11' || !document.fullscreenEnabled) return;
+    e.preventDefault();
+    if (!e.repeat) toggleFullscreen();
+  }, { capture: true });
+  // Le clic du milieu lance une bombe : pas de défilement automatique.
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
 
   // Le son ne peut démarrer qu'au premier geste du joueur (règle des
   // navigateurs) : d'ici là, on garde le dernier morceau et le dernier volume.

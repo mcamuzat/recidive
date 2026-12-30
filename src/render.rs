@@ -8,8 +8,11 @@ use bevy::prelude::*;
 
 use recidive::sim::boss::{Boss, DESCENT, Part, SpinneretState};
 use recidive::sim::genome::PartKind;
+use recidive::sim::pickup::{FADING, Pickup, PickupKind};
 use recidive::sim::player::{INVULNERABLE, Weapon};
-use recidive::sim::{Bullet, Game, HALF_H, HALF_W, MAX_CLOCK, Mode, Source, Tint};
+use recidive::sim::{
+    BLAST_RADIUS, BLAST_TIME, Blast, Bullet, Game, HALF_H, HALF_W, MAX_CLOCK, Mode, Source, Tint,
+};
 
 pub const BACKGROUND: Color = Color::srgb(0.05, 0.045, 0.055);
 const FLAGSTONE: Color = Color::srgb(0.2, 0.19, 0.22);
@@ -24,6 +27,8 @@ const BONE: Color = Color::srgb(0.9, 0.86, 0.72);
 const VENOM: Color = Color::srgb(0.55, 1.0, 0.3);
 const SILK: Color = Color::srgb(0.95, 0.95, 1.0);
 const BLOOD: Color = Color::srgb(0.85, 0.08, 0.12);
+const POTION: Color = Color::srgb(1.0, 0.35, 0.65);
+const GLASS: Color = Color::srgb(0.75, 0.9, 1.0);
 pub const WARNING: Color = Color::srgb(1.0, 0.3, 0.3);
 
 /// Teinte de la chitine selon la mue : brun des caves, ocre, gris, rouille,
@@ -71,6 +76,18 @@ pub struct Viewport {
 pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
     draw_floor(gizmos, t);
 
+    for item in &game.pickups.items {
+        draw_pickup(gizmos, item, t);
+        let color = match item.kind {
+            PickupKind::Potion => POTION,
+            PickupKind::Bomb => FLAME,
+        };
+        draw_offscreen_marker(gizmos, item.pos, color, view);
+    }
+    if let Some(blast) = &game.blast {
+        draw_blast(gizmos, blast);
+    }
+
     let generation = game.generation();
     if let Some(boss) = &game.boss {
         if boss.descent > 0.0 {
@@ -102,6 +119,59 @@ pub fn draw_scene(gizmos: &mut Gizmos, game: &Game, t: f32, view: &Viewport) {
         draw_archer(gizmos, game, t);
     }
     draw_candle(gizmos, game.clock, t, view);
+}
+
+/// Une fiole ou une bombe au sol, dans un halo ; elle clignote avant de
+/// disparaître.
+fn draw_pickup(gizmos: &mut Gizmos, item: &Pickup, t: f32) {
+    if item.left < FADING && (t * 8.0) as i32 % 2 == 0 {
+        return;
+    }
+    let at = |x: f32, y: f32| item.pos + Vec2::new(x, y);
+    let halo = 22.0 + (t * 4.0).sin() * 3.0;
+    match item.kind {
+        PickupKind::Potion => {
+            gizmos.circle_2d(item.pos, halo, POTION.with_alpha(0.35));
+            let neck = [at(-3.0, 13.0), at(-3.0, 5.0)];
+            let belly = [
+                at(-10.0, -7.0),
+                at(-7.0, -11.0),
+                at(7.0, -11.0),
+                at(10.0, -7.0),
+            ];
+            let back = [at(3.0, 5.0), at(3.0, 13.0)];
+            gizmos.linestrip_2d(neck.into_iter().chain(belly).chain(back), GLASS);
+            gizmos.line_2d(at(-5.0, 13.0), at(5.0, 13.0), GOLD);
+            // Le philtre, qui remplit le bas de la fiole.
+            for k in 0..5 {
+                let y = -9.0 + k as f32 * 2.5;
+                let half = 8.5 - (k as f32 - 1.0).max(0.0) * 1.4;
+                gizmos.line_2d(at(-half, y), at(half, y), POTION);
+            }
+        }
+        PickupKind::Bomb => {
+            gizmos.circle_2d(item.pos, halo, FLAME.with_alpha(0.35));
+            for r in [10.0, 7.0] {
+                gizmos.circle_2d(at(0.0, -2.0), r, STEEL);
+            }
+            let tip = at(9.0, 14.0);
+            gizmos.linestrip_2d([at(3.0, 8.0), at(5.0, 12.0), tip], BONE);
+            gizmos.circle_2d(tip, 2.5 + (t * 25.0).sin(), FLAME);
+        }
+    }
+}
+
+/// L'onde de choc d'une bombe, jusqu'à la limite de sa portée.
+fn draw_blast(gizmos: &mut Gizmos, blast: &Blast) {
+    let progress = 1.0 - blast.left / BLAST_TIME;
+    // Vive au départ, elle ralentit en atteignant sa portée.
+    let reach = BLAST_RADIUS * (1.0 - (1.0 - progress).powi(3));
+    let alpha = 1.0 - progress;
+    for (scale, color) in [(1.0, FLAME), (0.93, GOLD), (0.8, FLAME), (0.55, WARNING)] {
+        gizmos
+            .circle_2d(blast.pos, reach * scale, color.with_alpha(alpha * scale))
+            .resolution(64);
+    }
 }
 
 /// L'Araignée descend du plafond au bout de son fil : le fil part du haut de
