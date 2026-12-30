@@ -29,6 +29,49 @@
   // Le clic droit sert au pas lent : pas de menu du navigateur.
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // La musique ne peut démarrer qu'au premier geste du joueur (règle des
+  // navigateurs) : d'ici là, on garde le dernier morceau et le dernier volume.
+  const CUE = 0, VOLUME = 1;
+  let ctx = null, node = null;
+  const kept = new Map();
+  window.recidiveAudio = {
+    send(op, a, b) {
+      if (node) node.port.postMessage([op, a, b]);
+      else kept.set(op, [op, a, b]);
+    },
+  };
+  async function startAudio() {
+    if (ctx) { if (ctx.state !== 'running' && !document.hidden) ctx.resume(); return; }
+    try {
+      ctx = new AudioContext();
+      const [wasm] = await Promise.all([
+        fetch('./pkg/synth.wasm').then((r) => r.arrayBuffer()),
+        ctx.audioWorklet.addModule('./synth.js'),
+      ]);
+      const synth = new AudioWorkletNode(ctx, 'recidive-synth', {
+        numberOfInputs: 0,
+        outputChannelCount: [2],
+        processorOptions: { wasm },
+      });
+      synth.connect(ctx.destination);
+      for (const op of [CUE, VOLUME]) {
+        if (kept.has(op)) synth.port.postMessage(kept.get(op));
+      }
+      node = synth;
+      if (ctx.state !== 'running') await ctx.resume();
+    } catch (e) {
+      console.warn('pas de musique :', e);
+    }
+  }
+  // En phase de capture : le canvas du jeu reçoit les touches avant nous.
+  for (const type of ['keydown', 'pointerdown']) {
+    window.addEventListener(type, startAudio, { capture: true });
+  }
+  // Onglet caché : le jeu s'arrête, la musique aussi.
+  document.addEventListener('visibilitychange', () => {
+    if (ctx) document.hidden ? ctx.suspend() : ctx.resume();
+  });
+
   import init from './pkg/recidive.js';
   // Bevy rend la main au navigateur en levant une exception : ce n'est
   // pas une erreur.

@@ -3,11 +3,14 @@
 //! `render`.
 
 mod render;
+#[cfg_attr(target_arch = "wasm32", path = "sound_web.rs")]
+mod sound;
 
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow, WindowResolution};
 
+use recidive::audio::music::Cue;
 use recidive::sim::{DT, Game, HALF_H, HALF_W, Input, Mode};
 
 use render::Viewport;
@@ -101,16 +104,36 @@ fn main() {
         .init_resource::<Latch>()
         .init_resource::<Aim>()
         .init_resource::<Focus>()
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, start_audio))
         .add_systems(
             Update,
-            (latch_input, follow_archer, track_cursor, draw, update_hud).chain(),
+            (
+                latch_input,
+                follow_archer,
+                track_cursor,
+                draw,
+                update_hud,
+                conduct,
+            )
+                .chain(),
         )
         .add_systems(FixedUpdate, step)
         .run();
 }
 
-fn setup(mut commands: Commands, mut gizmo_store: ResMut<GizmoConfigStore>) {
+/// DejaVu Serif (licence Bitstream Vera, voir `assets/fonts`) : la police par
+/// défaut de Bevy n'a pas les lettres accentuées.
+const FONT: &[u8] = include_bytes!("../assets/fonts/DejaVuSerif.ttf");
+
+fn setup(
+    mut commands: Commands,
+    mut gizmo_store: ResMut<GizmoConfigStore>,
+    mut fonts: ResMut<Assets<Font>>,
+) {
+    // Elle remplace la police par défaut, pour tous les textes.
+    fonts
+        .insert(&Handle::<Font>::default(), Font::from_bytes(FONT.to_vec()))
+        .expect("la poignée de la police par défaut est valide");
     let (config, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     config.line.width = 2.0;
 
@@ -145,9 +168,9 @@ fn setup(mut commands: Commands, mut gizmo_store: ResMut<GizmoConfigStore>) {
 
 /// On ne quitte pas un jeu dans le navigateur : seule la pause reste.
 const PAUSE_QUIT: &str = if cfg!(target_arch = "wasm32") {
-    "P : pause"
+    "P : pause    M : musique"
 } else {
-    "P : pause    Échap : quitter"
+    "P : pause    M : musique    Échap : quitter"
 };
 
 /// Déplacement : flèches, ou ZQSD en AZERTY (WASD en QWERTY : ce sont les
@@ -325,5 +348,45 @@ fn update_hud(
             Mode::Fight if game.paused => "PAUSE".to_string(),
             Mode::Fight => String::new(),
         };
+    }
+}
+
+fn start_audio(mut commands: Commands) {
+    match sound::start() {
+        Some(audio) => commands.insert_resource(audio),
+        None => warn!("ni pw-cat ni aplay : le jeu sera muet"),
+    }
+}
+
+/// Le morceau qui va avec l'état du jeu. M coupe ou remet la musique ; elle
+/// baisse pendant la pause.
+fn conduct(
+    sim: Res<Sim>,
+    keys: Res<ButtonInput<KeyCode>>,
+    audio: Option<Res<sound::Audio>>,
+    mut muted: Local<bool>,
+    mut sent: Local<Option<(Cue, f32)>>,
+) {
+    let Some(audio) = audio else {
+        return;
+    };
+    // La touche marquée M : KeyM en QWERTY, Semicolon en AZERTY.
+    *muted ^= keys.any_just_pressed([KeyCode::KeyM, KeyCode::Semicolon]);
+    let game = &sim.0;
+    let cue = match game.mode {
+        Mode::Title => Cue::Title,
+        Mode::Fight => Cue::Fight(game.generation()),
+        Mode::Interlude { .. } => Cue::Moult,
+        Mode::Over => Cue::Over,
+    };
+    let volume = match (*muted, game.paused) {
+        (true, _) => 0.0,
+        (false, true) => 0.35,
+        (false, false) => 1.0,
+    };
+    if *sent != Some((cue, volume)) {
+        audio.send(sound::Order::Cue(cue));
+        audio.send(sound::Order::Volume(volume));
+        *sent = Some((cue, volume));
     }
 }

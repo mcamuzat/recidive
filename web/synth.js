@@ -1,0 +1,32 @@
+// Le synthé de Récidive dans le fil audio du navigateur. Le module wasm
+// (`web/synth`) arrive en octets par `processorOptions` ; les ordres du jeu
+// arrivent par `port`, sous la forme [op, a, b].
+const CUE = 0, VOLUME = 1;
+
+class RecidiveSynth extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const module = new WebAssembly.Module(options.processorOptions.wasm);
+    this.wasm = new WebAssembly.Instance(module, {}).exports;
+    this.wasm.synth_new(sampleRate);
+    this.port.onmessage = ({ data: [op, a, b] }) => {
+      if (op === CUE) this.wasm.synth_cue(a, b);
+      else if (op === VOLUME) this.wasm.synth_volume(a);
+    };
+  }
+
+  process(_inputs, outputs) {
+    const [left, right] = outputs[0];
+    const n = left.length;
+    const ptr = this.wasm.synth_render(n);
+    // La mémoire du module peut avoir grandi : la vue est refaite à chaque bloc.
+    const samples = new Float32Array(this.wasm.memory.buffer, ptr, n * 2);
+    for (let i = 0; i < n; i++) {
+      left[i] = samples[2 * i];
+      right[i] = samples[2 * i + 1];
+    }
+    return true;
+  }
+}
+
+registerProcessor('recidive-synth', RecidiveSynth);

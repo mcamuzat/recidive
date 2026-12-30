@@ -23,7 +23,8 @@ de marques (sablier, puis chevrons).
 cargo run --release
 ```
 
-Aucun paquet système n'est nécessaire : ni son, ni manette, ni Wayland natif
+Aucun paquet système n'est nécessaire : la musique passe par `pw-cat` ou
+`aplay` (sans eux, le jeu est muet) ; ni manette, ni Wayland natif
 (le jeu passe par X11, y compris via XWayland).
 
 ## Commandes
@@ -36,6 +37,7 @@ Aucun paquet système n'est nécessaire : ni son, ni manette, ni Wayland natif
 | Pas lent         | clic droit ou Maj (resserre aussi la volée)     |
 | Changer d'arme   | Espace, E ou molette                            |
 | Pause / quitter  | P / Échap                                       |
+| Couper la musique | M                                              |
 
 ### Mode développeur
 
@@ -89,5 +91,8 @@ cesse d'évoluer après la 8e mue (« Fléau des royaumes »).
   déterministe à graine égale et testée sans fenêtre (`cargo test`).
 - `src/main.rs` : la couche Bevy. Elle lit le clavier, fait avancer la
   simulation à pas fixe (60 Hz) et affiche le HUD.
+- `src/audio/` : la musique, synthétisée sans fichier son : des danses
+  médiévales à 6/8, une par mue. `src/sound.rs` la joue sur ordinateur,
+  `src/sound_web.rs` et `web/synth*` dans le navigateur.
 - `src/render.rs` : le dessin vectoriel aux gizmos, vu de dessus (dalles,
   torches, toiles, bougie, archer, l'Araignée et ses projectiles).

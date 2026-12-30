@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 out=target/itch
 rm -rf "$out" target/recidive-web.zip
 mkdir -p "$out/pkg"
-cp web/index.html "$out/"
-cp web/pkg/recidive.js web/pkg/recidive_bg.wasm "$out/pkg/"
+cp web/index.html web/synth.js "$out/"
+cp web/pkg/recidive.js web/pkg/recidive_bg.wasm web/pkg/synth.wasm "$out/pkg/"
 (cd "$out" && zip -qr ../recidive-web.zip .)
 ls -lh target/recidive-web.zip

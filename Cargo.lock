@@ -4238,6 +4238,15 @@ dependencies = [
  "bevy",
  "glam",
  "js-sys",
+ "libc",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "recidive-synth"
+version = "0.1.0"
+dependencies = [
+ "recidive",
 ]
 
 [[package]]

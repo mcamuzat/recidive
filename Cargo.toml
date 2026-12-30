@@ -5,6 +5,10 @@ edition = "2024"
 description = "Jeu de tir en arène : une araignée géante qui revient sans cesse, plus forte là où on l'a blessée."
 license = "MIT"
 
+# `web/synth` : le synthé compilé à part pour le fil audio du navigateur.
+[workspace]
+members = ["web/synth"]
+
 [lib]
 path = "src/lib.rs"
 
@@ -29,15 +33,17 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "ui_bevy_render",
 ] }
 
-# Natif : fenêtre X11 et plusieurs fils.
+# Natif : fenêtre X11, plusieurs fils, et `libc` pour le tube audio.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["x11", "multi_threaded"] }
+libc = "0.2"
 
 # Web : rendu WebGL2 dans un <canvas>, un seul fil, et l'horloge du
 # navigateur pour la graine.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgl2"] }
 js-sys = "0.3"
+wasm-bindgen = "0.2"
 
 # Bevy est très lent sans optimisation : on optimise les dépendances même
 # en debug, le code du jeu reste rapide à recompiler.

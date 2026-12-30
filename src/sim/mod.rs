@@ -4,7 +4,7 @@
 pub mod boss;
 pub mod genome;
 pub mod player;
-mod rng;
+pub mod rng;
 
 use glam::Vec2;
 
