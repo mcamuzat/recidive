@@ -29,15 +29,15 @@
   // Le clic droit sert au pas lent : pas de menu du navigateur.
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // La musique ne peut démarrer qu'au premier geste du joueur (règle des
+  // Le son ne peut démarrer qu'au premier geste du joueur (règle des
   // navigateurs) : d'ici là, on garde le dernier morceau et le dernier volume.
-  const CUE = 0, VOLUME = 1;
+  const CUE = 0, VOLUME = 1, PLAY = 2;
   let ctx = null, node = null;
   const kept = new Map();
   window.recidiveAudio = {
     send(op, a, b) {
       if (node) node.port.postMessage([op, a, b]);
-      else kept.set(op, [op, a, b]);
+      else if (op !== PLAY) kept.set(op, [op, a, b]);
     },
   };
   async function startAudio() {
@@ -60,7 +60,7 @@
       node = synth;
       if (ctx.state !== 'running') await ctx.resume();
     } catch (e) {
-      console.warn('pas de musique :', e);
+      console.warn('pas de son :', e);
     }
   }
   // En phase de capture : le canvas du jeu reçoit les touches avant nous.

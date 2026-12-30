@@ -266,6 +266,19 @@ impl Boss {
         Vec2::from_angle(self.heading).rotate(Vec2::NEG_Y)
     }
 
+    /// L'Araignée est en train de fondre sur l'archer.
+    pub fn lunging(&self) -> bool {
+        self.descent <= 0.0 && self.time % HUNT_CYCLE > HUNT_CYCLE - LUNGE
+    }
+
+    /// Nombre de fils de soie tendus, prêts à partir.
+    pub fn taut_threads(&self) -> usize {
+        self.parts
+            .iter()
+            .filter(|p| p.alive && matches!(p.spinneret, SpinneretState::Charging { .. }))
+            .count()
+    }
+
     pub fn alive_count(&self, kind: PartKind) -> usize {
         self.parts
             .iter()
@@ -324,7 +337,7 @@ impl Boss {
     fn hunt(&mut self, dt: f32, target: Vec2) {
         let legs = self.alive_count(PartKind::Leg) as f32;
         let mobility = 1.0 + 0.12 * legs;
-        let lunging = self.time % HUNT_CYCLE > HUNT_CYCLE - LUNGE;
+        let lunging = self.lunging();
         // Elle change parfois de sens en tournant autour de sa proie.
         let sense = if (self.time * 0.13).sin() >= 0.0 {
             1.0

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 
 use recidive::audio::Synth;
 use recidive::audio::music::Cue;
+use recidive::sim::Sound;
 
 struct State {
     synth: Synth,
@@ -31,6 +32,13 @@ pub extern "C" fn synth_new(sample_rate: f32) {
         synth: Synth::new(sample_rate),
         out: Vec::new(),
     }));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_play(code: u32) {
+    if let Some(&sound) = Sound::ALL.get(code as usize) {
+        with(|s| s.synth.play(sound));
+    }
 }
 
 #[unsafe(no_mangle)]

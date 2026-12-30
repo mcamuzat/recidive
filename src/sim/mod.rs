@@ -30,6 +30,8 @@ pub const DEV_TIME_BONUS: f32 = 15.0;
 const DEV_MAX_CLOCK: f32 = 999.0;
 /// Temps regagné en abattant un boss.
 pub const KILL_BONUS: f32 = 20.0;
+/// Une cloche sonne chaque seconde en dessous de ce temps.
+const TOLL_FROM: f32 = 10.0;
 const INTERLUDE: f32 = 3.5;
 /// Distance à l'archer à laquelle l'Araignée descend du plafond.
 const DROP_DISTANCE: f32 = 280.0;
@@ -58,6 +60,74 @@ pub struct Input {
 pub enum Source {
     Player(Weapon),
     Boss(PartKind),
+}
+
+/// Ce qui s'entend. La simulation ne joue rien : elle liste les sons du pas
+/// dans `Game::sounds`, et le programme les envoie au synthé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    Arrow,
+    Bolt,
+    /// Changement d'arme.
+    Switch,
+    /// Un trait touche un membre, ou ricoche sur une carapace.
+    Flesh,
+    Chitin,
+    /// Un membre est tranché.
+    Severed,
+    Venom,
+    /// Un sac d'œufs éclot.
+    Hatch,
+    /// Le fil de soie se tend : le jet va partir.
+    SilkTaut,
+    Silk,
+    /// Le sang craché par une Araignée désarmée.
+    Blood,
+    /// L'Araignée fond sur l'archer.
+    Lunge,
+    /// Elle descend du plafond.
+    Descent,
+    /// L'archer est blessé.
+    Hurt,
+    SpiderDown,
+    /// Une cloche par seconde quand la bougie s'achève.
+    Toll,
+    CandleOut,
+}
+
+impl Sound {
+    /// Tous les sons, dans l'ordre de leur code. La taille vient du dernier :
+    /// en oublier un ne compile pas.
+    pub const ALL: [Sound; Sound::CandleOut as usize + 1] = [
+        Sound::Arrow,
+        Sound::Bolt,
+        Sound::Switch,
+        Sound::Flesh,
+        Sound::Chitin,
+        Sound::Severed,
+        Sound::Venom,
+        Sound::Hatch,
+        Sound::SilkTaut,
+        Sound::Silk,
+        Sound::Blood,
+        Sound::Lunge,
+        Sound::Descent,
+        Sound::Hurt,
+        Sound::SpiderDown,
+        Sound::Toll,
+        Sound::CandleOut,
+    ];
+
+    /// Le son que fait un membre qui crache.
+    fn spat_by(kind: PartKind) -> Option<Self> {
+        match kind {
+            PartKind::Fang => Some(Sound::Venom),
+            PartKind::EggSac => Some(Sound::Hatch),
+            PartKind::Spinneret => Some(Sound::Silk),
+            PartKind::Body => Some(Sound::Blood),
+            PartKind::Carapace | PartKind::Leg => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +178,8 @@ pub struct Game {
     pub log: FightLog,
     pub bullets: Vec<Bullet>,
     pub sparks: Vec<Spark>,
+    /// Les sons du dernier pas.
+    pub sounds: Vec<Sound>,
     pub clock: f32,
     pub score: u64,
     pub best: u64,
@@ -130,6 +202,7 @@ impl Game {
             log: FightLog::default(),
             bullets: Vec::new(),
             sparks: Vec::new(),
+            sounds: Vec::new(),
             clock: START_CLOCK,
             score: 0,
             best: 0,
@@ -158,6 +231,7 @@ impl Game {
         let at = self.drop_point();
         self.boss = Some(Boss::build(&self.genome, &mut self.rng, at));
         self.log = FightLog::default();
+        self.sounds.push(Sound::Descent);
     }
 
     /// Où l'Araignée descend du plafond : devant l'archer, à bonne distance,
@@ -173,6 +247,7 @@ impl Game {
     }
 
     pub fn step(&mut self, dt: f32, input: &Input) {
+        self.sounds.clear();
         self.update_sparks(dt);
         if matches!(self.mode, Mode::Title | Mode::Over) {
             if input.start {
@@ -195,9 +270,17 @@ impl Game {
         self.player.aim_at(input.aim);
         if input.switch_weapon {
             self.player.weapon = self.player.weapon.other();
+            self.sounds.push(Sound::Switch);
         }
         if input.fire {
+            let before = self.bullets.len();
             self.player.fire(input.focus, &mut self.bullets);
+            if self.bullets.len() > before {
+                self.sounds.push(match self.player.weapon {
+                    Weapon::Bow => Sound::Arrow,
+                    Weapon::Crossbow => Sound::Bolt,
+                });
+            }
         }
 
         if let Mode::Interlude { left, .. } = &mut self.mode {
@@ -241,7 +324,20 @@ impl Game {
         }
 
         let boss = self.boss.as_mut().expect("un boss est présent en combat");
+        let (before, taut, lunging) = (self.bullets.len(), boss.taut_threads(), boss.lunging());
         boss.update(dt, self.player.pos, &mut self.bullets);
+        for kind in PartKind::ALL {
+            let spat = |b: &Bullet| b.source == Source::Boss(kind);
+            if self.bullets[before..].iter().any(spat) {
+                self.sounds.extend(Sound::spat_by(kind));
+            }
+        }
+        if boss.taut_threads() > taut {
+            self.sounds.push(Sound::SilkTaut);
+        }
+        if boss.lunging() && !lunging {
+            self.sounds.push(Sound::Lunge);
+        }
         self.move_bullets(dt);
 
         let killed = self.resolve_player_shots();
@@ -249,7 +345,11 @@ impl Game {
             self.resolve_enemy_contact();
         }
 
+        let second = self.clock.ceil();
         self.clock -= dt;
+        if self.clock > 0.0 && self.clock < TOLL_FROM && self.clock.ceil() < second {
+            self.sounds.push(Sound::Toll);
+        }
         if killed {
             self.on_kill();
         } else if self.clock <= 0.0 {
@@ -258,6 +358,7 @@ impl Game {
                 self.best = self.best.max(self.score);
             }
             self.mode = Mode::Over;
+            self.sounds.push(Sound::CandleOut);
         }
     }
 
@@ -268,6 +369,7 @@ impl Game {
             boss,
             log,
             sparks,
+            sounds,
             score,
             shake,
             rng,
@@ -293,6 +395,11 @@ impl Game {
             log.record_damage(kind, weapon, amount);
             *score += (amount * 10.0) as u64;
             burst(sparks, rng, at, 2, 120.0, 0.18, Tint::Player);
+            sounds.push(if kind == PartKind::Carapace {
+                Sound::Chitin
+            } else {
+                Sound::Flesh
+            });
             match boss.damage(idx, amount) {
                 Hit::Damaged => {}
                 Hit::Destroyed(list) => {
@@ -311,6 +418,7 @@ impl Game {
                         );
                     }
                     *shake += 5.0;
+                    sounds.push(Sound::Severed);
                 }
                 Hit::Killed => {
                     killed = true;
@@ -347,6 +455,7 @@ impl Game {
         self.player.invulnerable = INVULNERABLE;
         self.log.hits_by_kind[kind] += 1;
         self.shake += 12.0;
+        self.sounds.push(Sound::Hurt);
         burst(
             &mut self.sparks,
             &mut self.rng,
@@ -387,6 +496,7 @@ impl Game {
         self.bullets
             .retain(|b| matches!(b.source, Source::Player(_)));
         self.shake += 18.0;
+        self.sounds.push(Sound::SpiderDown);
 
         let (next, mutations) = evolve(&self.genome, &self.log);
         self.genome = next;
@@ -570,6 +680,42 @@ mod tests {
         g.step(DT, &Input::default());
         assert_eq!(g.mode, Mode::Over);
         assert_eq!(g.best, 0);
+    }
+
+    #[test]
+    fn a_fight_is_heard() {
+        let mut g = started();
+        assert_eq!(g.sounds, [Sound::Descent]);
+        let mut heard = Vec::new();
+        let mut listen = |g: &mut Game, input: &Input, seconds: f32| {
+            for _ in 0..(seconds / DT) as usize {
+                g.step(DT, input);
+                heard.append(&mut g.sounds.clone());
+            }
+        };
+        let fire = Input {
+            fire: true,
+            ..Input::default()
+        };
+        g.clock = MAX_CLOCK;
+        listen(&mut g, &fire, 30.0);
+        g.genome = Genome::first();
+        g.clock = 3.0;
+        g.player.invulnerable = 100.0;
+        listen(&mut g, &Input::default(), 9.0);
+        for sound in [
+            Sound::Arrow,
+            Sound::Flesh,
+            Sound::Venom,
+            Sound::Lunge,
+            Sound::Hurt,
+            Sound::Toll,
+            Sound::CandleOut,
+        ] {
+            assert!(heard.contains(&sound), "{sound:?} jamais entendu");
+        }
+        assert_eq!(g.mode, Mode::Over);
+        assert!(g.sounds.is_empty(), "le silence une fois la partie finie");
     }
 
     #[test]

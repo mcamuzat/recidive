@@ -1,23 +1,32 @@
-//! La musique, synthétisée de bout en bout : aucun fichier, aucune
+//! La musique et les bruitages, synthétisés de bout en bout : aucun fichier, aucune
 //! bibliothèque audio. `Synth` produit des échantillons stéréo ; c'est au
 //! programme de les envoyer à la carte son.
 
 pub mod music;
+pub mod sfx;
 pub mod voice;
 
+use crate::sim::Sound;
 use crate::sim::rng::Rng;
 use music::{Cue, Music};
 use voice::{Tone, Voice};
 
 /// Au-delà, les voix les plus anciennes sont coupées.
 const MAX_VOICES: usize = 64;
-const GAIN: f32 = 0.6;
+const MUSIC_GAIN: f32 = 0.55;
+const SFX_GAIN: f32 = 0.8;
 
 pub struct Synth {
     sample_rate: f32,
     music: Music,
     voices: Vec<Voice>,
-    /// Volume, qui glisse vers sa cible.
+    sfx_voices: Vec<Voice>,
+    /// Quand chaque son pourra être rejoué, en échantillons.
+    ready_at: [u64; Sound::ALL.len()],
+    /// Échantillons rendus depuis le début. Un entier : une horloge en `f32`
+    /// cesserait d'avancer au bout de quelques minutes.
+    clock: u64,
+    /// Volume de la musique, qui glisse vers sa cible.
     volume: f32,
     target: f32,
     /// Enveloppe du compresseur qui évite la saturation.
@@ -32,6 +41,9 @@ impl Synth {
             sample_rate,
             music: Music::default(),
             voices: Vec::new(),
+            sfx_voices: Vec::new(),
+            ready_at: [0; Sound::ALL.len()],
+            clock: 0,
             volume: 1.0,
             target: 1.0,
             level: 0.0,
@@ -49,6 +61,20 @@ impl Synth {
         }
     }
 
+    pub fn play(&mut self, sound: Sound) {
+        let ready_at = &mut self.ready_at[sound as usize];
+        if self.clock < *ready_at {
+            return;
+        }
+        *ready_at = self.clock + (sfx::cooldown(sound) * self.sample_rate) as u64;
+        let mut tones = Vec::new();
+        sfx::tones(sound, &mut self.rng, &mut tones);
+        for tone in tones {
+            let seed = self.rng.next_u64();
+            push_voice(&mut self.sfx_voices, Voice::new(tone, seed));
+        }
+    }
+
     /// Musique pleine (1), atténuée (pause) ou coupée (0).
     pub fn set_volume(&mut self, volume: f32) {
         self.target = volume.clamp(0.0, 1.0);
@@ -58,13 +84,11 @@ impl Synth {
     pub fn render(&mut self, out: &mut [f32]) {
         let dt = 1.0 / self.sample_rate;
         for frame in out.as_chunks_mut::<2>().0 {
+            self.clock += 1;
             self.music.tick(dt, &mut self.pending);
             for tone in self.pending.drain(..) {
-                if self.voices.len() >= MAX_VOICES {
-                    self.voices.remove(0);
-                }
                 let seed = self.rng.next_u64();
-                self.voices.push(Voice::new(tone, seed));
+                push_voice(&mut self.voices, Voice::new(tone, seed));
             }
             self.volume += (self.target - self.volume) * 0.0005;
 
@@ -74,8 +98,13 @@ impl Synth {
                 left += l;
                 right += r;
             }
-            left *= GAIN * self.volume;
-            right *= GAIN * self.volume;
+            left *= MUSIC_GAIN * self.volume;
+            right *= MUSIC_GAIN * self.volume;
+            for v in &mut self.sfx_voices {
+                let (l, r) = v.next(dt, self.sample_rate);
+                left += l * SFX_GAIN;
+                right += r * SFX_GAIN;
+            }
 
             // Compresseur lent, puis écrêtage doux.
             let peak = left.abs().max(right.abs());
@@ -90,7 +119,15 @@ impl Synth {
             frame[1] = (right * gain).tanh();
         }
         self.voices.retain(|v| !v.finished());
+        self.sfx_voices.retain(|v| !v.finished());
     }
+}
+
+fn push_voice(voices: &mut Vec<Voice>, voice: Voice) {
+    if voices.len() >= MAX_VOICES {
+        voices.remove(0);
+    }
+    voices.push(voice);
 }
 
 #[cfg(test)]
@@ -128,6 +165,34 @@ mod tests {
             let e = energy(&samples(&mut synth, 4.0));
             assert!((2e-4..0.12).contains(&e), "{cue:?} : énergie {e}");
         }
+    }
+
+    #[test]
+    fn every_sound_is_heard_then_ends() {
+        for (code, sound) in Sound::ALL.into_iter().enumerate() {
+            assert_eq!(sound as usize, code);
+            let mut synth = Synth::new(RATE);
+            synth.play(sound);
+            let peak = samples(&mut synth, 1.0)
+                .into_iter()
+                .fold(0.0, |peak: f32, s| peak.max(s.abs()));
+            assert!((0.015..0.95).contains(&peak), "{sound:?} : crête {peak}");
+            samples(&mut synth, 12.0);
+            assert!(synth.sfx_voices.is_empty(), "{sound:?} ne finit pas");
+        }
+    }
+
+    #[test]
+    fn rapid_fire_is_rate_limited_but_never_stops() {
+        let mut synth = Synth::new(RATE);
+        synth.clock = RATE as u64 * 3_600;
+        synth.play(Sound::Arrow);
+        let once = synth.sfx_voices.len();
+        synth.play(Sound::Arrow);
+        assert_eq!(synth.sfx_voices.len(), once);
+        samples(&mut synth, 0.5);
+        synth.play(Sound::Arrow);
+        assert_eq!(synth.sfx_voices.len(), once, "il rejoue après son délai");
     }
 
     #[test]

@@ -35,6 +35,13 @@ struct Latch {
     add_time: bool,
 }
 
+/// Ce que le joueur a coupé.
+#[derive(Resource, Default)]
+struct Muted {
+    music: bool,
+    sounds: bool,
+}
+
 /// Point visé par la souris, en coordonnées de l'arène.
 #[derive(Resource, Default)]
 struct Aim(Vec2);
@@ -102,6 +109,7 @@ fn main() {
         .insert_resource(Time::<Fixed>::from_hz(f64::from(1.0 / DT)))
         .insert_resource(Sim(new_game(seed)))
         .init_resource::<Latch>()
+        .init_resource::<Muted>()
         .init_resource::<Aim>()
         .init_resource::<Focus>()
         .add_systems(Startup, (setup, start_audio))
@@ -168,9 +176,9 @@ fn setup(
 
 /// On ne quitte pas un jeu dans le navigateur : seule la pause reste.
 const PAUSE_QUIT: &str = if cfg!(target_arch = "wasm32") {
-    "P : pause    M : musique"
+    "P : pause    M : musique    B : bruitages"
 } else {
-    "P : pause    M : musique    Échap : quitter"
+    "P : pause    M : musique    B : bruitages\nÉchap : quitter"
 };
 
 /// Déplacement : flèches, ou ZQSD en AZERTY (WASD en QWERTY : ce sont les
@@ -237,6 +245,8 @@ fn step(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     aim: Res<Aim>,
+    muted: Res<Muted>,
+    audio: Option<Res<sound::Audio>>,
     mut latch: ResMut<Latch>,
     mut sim: ResMut<Sim>,
 ) {
@@ -255,6 +265,11 @@ fn step(
         add_time: std::mem::take(&mut latch.add_time),
     };
     sim.0.step(DT, &input);
+    if let Some(audio) = audio.filter(|_| !muted.sounds) {
+        for &s in &sim.0.sounds {
+            audio.send(sound::Order::Play(s));
+        }
+    }
 }
 
 fn draw(
@@ -358,20 +373,21 @@ fn start_audio(mut commands: Commands) {
     }
 }
 
-/// Le morceau qui va avec l'état du jeu. M coupe ou remet la musique ; elle
-/// baisse pendant la pause.
+/// Le morceau qui va avec l'état du jeu. M coupe ou remet la musique, B les
+/// bruitages ; la musique baisse pendant la pause.
 fn conduct(
     sim: Res<Sim>,
     keys: Res<ButtonInput<KeyCode>>,
     audio: Option<Res<sound::Audio>>,
-    mut muted: Local<bool>,
+    mut muted: ResMut<Muted>,
     mut sent: Local<Option<(Cue, f32)>>,
 ) {
+    // La touche marquée M : KeyM en QWERTY, Semicolon en AZERTY.
+    muted.music ^= keys.any_just_pressed([KeyCode::KeyM, KeyCode::Semicolon]);
+    muted.sounds ^= keys.just_pressed(KeyCode::KeyB);
     let Some(audio) = audio else {
         return;
     };
-    // La touche marquée M : KeyM en QWERTY, Semicolon en AZERTY.
-    *muted ^= keys.any_just_pressed([KeyCode::KeyM, KeyCode::Semicolon]);
     let game = &sim.0;
     let cue = match game.mode {
         Mode::Title => Cue::Title,
@@ -379,7 +395,7 @@ fn conduct(
         Mode::Interlude { .. } => Cue::Moult,
         Mode::Over => Cue::Over,
     };
-    let volume = match (*muted, game.paused) {
+    let volume = match (muted.music, game.paused) {
         (true, _) => 0.0,
         (false, true) => 0.35,
         (false, false) => 1.0,

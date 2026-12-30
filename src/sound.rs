@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use bevy::prelude::Resource;
 use recidive::audio::Synth;
 use recidive::audio::music::Cue;
+use recidive::sim::Sound;
 
 const SAMPLE_RATE: u32 = 48_000;
 /// Échantillons stéréo calculés à la fois : environ 5 ms.
@@ -20,6 +21,7 @@ const CHUNK: usize = 256;
 const PIPE_BYTES: i32 = 8 * 1024;
 
 pub enum Order {
+    Play(Sound),
     Cue(Cue),
     Volume(f32),
 }
@@ -79,6 +81,7 @@ fn run(mut child: Child, orders: Receiver<Order>) {
     loop {
         loop {
             match orders.try_recv() {
+                Ok(Order::Play(sound)) => synth.play(sound),
                 Ok(Order::Cue(cue)) => synth.cue(cue),
                 Ok(Order::Volume(v)) => synth.set_volume(v),
                 Err(TryRecvError::Empty) => break,
